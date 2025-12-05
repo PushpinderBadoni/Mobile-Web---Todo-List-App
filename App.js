@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import {
   View,
   Text,
@@ -7,63 +7,70 @@ import {
   FlatList,
   StyleSheet,
 } from "react-native";
+import { Icon } from "@iconify/react";
 import axios from "axios";
-import MaterialCommunityIcons from "react-native-vector-icons/MaterialCommunityIcons";
 
-// ---------------- GLOBAL CACHE FIX ----------------
+// Global axios settings to prevent caching
 axios.defaults.headers.get["Cache-Control"] = "no-cache";
 axios.defaults.headers.get["Pragma"] = "no-cache";
 axios.defaults.headers.get["Expires"] = "0";
 
 const API = "http://localhost:3001";
 
-const colors = {
-  primary: "#3A7AFE",
-  secondary: "#78A6F5",
-  background: "#EAF2FF",
-  card: "#DCE8FF",
-  text: "#0A1A33",
-  white: "#FFFFFF",
-};
-
 export default function App() {
   const [todoList, setTodoList] = useState([]);
   const [input, setInput] = useState("");
   const [editIndex, setEditIndex] = useState(null);
+  const inputRef = useRef(null);
 
-  // ---------------- LOAD TODO LIST ON STARTUP ----------------
+  // States and functions for notifications
+  const [notification, setNotification] = useState(null);
+  const [notificationType, setNotificationType] = useState("success");
+
+  //Handles showing notifications
+  const showNotification = (type, message) => {
+    setNotificationType(type);
+    setNotification(message);
+
+    setTimeout(() => setNotification(null), 1500);
+  };
+
+  //Load existing todo list from server on mount
   useEffect(() => {
     axios
       .get(API + "/load", {
         headers: { "Cache-Control": "no-cache" },
       })
-      .then((res) => {
-        setTodoList(res.data);
-      })
-      .catch((err) => console.log("Load error:", err));
+      .then((res) => setTodoList(res.data))
+      .catch(() => showNotification("error", "Failed to load list"));
   }, []);
 
-  // ---------------- ADD ITEM ----------------
+  // Adding item to the list - Add Button
   const addItem = () => {
     if (input.trim() === "") return;
     setTodoList([...todoList, input]);
     setInput("");
   };
 
-  // ---------------- DELETE ITEM ----------------
+  //  Deleting item from the list - Delete icon
   const deleteItem = (index) => {
     const updated = [...todoList];
     updated.splice(index, 1);
     setTodoList(updated);
   };
 
-  // ---------------- START EDIT ----------------
+  // Initiates Edit - Edit Icon
   const startEdit = (index) => {
     setInput(todoList[index]);
     setEditIndex(index);
+
+    //set focus to TextInput when Edit icon is pressed
+    setTimeout(() => {
+      inputRef.current?.focus();
+    }, 0);
   };
 
-  // ---------------- FINISH EDIT ----------------
+  // Saving the edit to list - Edit Button
   const finishEdit = () => {
     const updated = [...todoList];
     updated[editIndex] = input;
@@ -72,37 +79,41 @@ export default function App() {
     setEditIndex(null);
   };
 
-  // ---------------- SAVE TO SERVER ----------------
+  // Save the list to Redis db - Save Button
   const saveToServer = () => {
-    axios.post(API + "/save", todoList).then(() => {
-      alert("Saved to Redis!");
-    });
+    axios
+      .post(API + "/save", todoList)
+      .then(() => showNotification("success", "List Saved"))
+      .catch(() => showNotification("error", "Save Failed"));
   };
 
-  // ---------------- RESTORE FROM SERVER (NO CACHE) ----------------
+  //Restore the list from Redis db - Restore Button
   const restoreFromServer = () => {
     axios
-      .get(API + "/load", {
-        headers: { "Cache-Control": "no-cache" },
-      })
+      .get(API + "/load")
       .then((res) => {
         setTodoList(res.data);
+        showNotification("success", "List Restored");
       })
-      .catch((err) => console.log("Restore error:", err));
+      .catch(() => showNotification("error", "Restore Failed"));
   };
-
-  // ---------------- CLEAR SERVER + UI ----------------
+  // Clear all items from the list and Redis db - Clear Button
   const clearAll = () => {
-    axios.get(API + "/clear").then(() => {
-      setTodoList([]);
-    });
+    axios
+      .get(API + "/clear")
+      .then(() => {
+        setTodoList([]);
+        showNotification("success", "List Cleared");
+      })
+      .catch(() => showNotification("error", "Clear Failed"));
   };
 
   return (
     <View style={styles.container}>
+      {/* Title */}
       <Text style={styles.title}>TODOLIST</Text>
 
-      {/* SAVE / RESTORE / CLEAR */}
+      {/* Save , Restore and Clear buttons */}
       <View style={styles.topButtons}>
         <TouchableOpacity style={styles.button} onPress={saveToServer}>
           <Text style={styles.buttonText}>Save</Text>
@@ -117,9 +128,10 @@ export default function App() {
         </TouchableOpacity>
       </View>
 
-      {/* INPUT */}
+      {/* Input row with TextInput and Add or Edit button */}
       <View style={styles.inputRow}>
         <TextInput
+          ref={inputRef}
           style={styles.input}
           placeholder="Enter TODO item"
           placeholderTextColor="#7A8BAA"
@@ -127,6 +139,7 @@ export default function App() {
           onChangeText={setInput}
         />
 
+        {/* Renders Add or Edit button based on editIndex  */}
         {editIndex === null ? (
           <TouchableOpacity style={styles.addButton} onPress={addItem}>
             <Text style={styles.addText}>Add</Text>
@@ -138,7 +151,7 @@ export default function App() {
         )}
       </View>
 
-      {/* TODO LIST */}
+      {/* Renders todo list */}
       <FlatList
         data={todoList}
         keyExtractor={(item, index) => index.toString()}
@@ -147,43 +160,50 @@ export default function App() {
             <Text style={styles.todoText}>{item}</Text>
 
             <View style={styles.iconRow}>
-              {/* EDIT */}
+              {/* Edit Icon */}
               <TouchableOpacity onPress={() => startEdit(index)}>
-                <MaterialCommunityIcons
-                  name="pencil"
-                  size={24}
-                  color={colors.primary}
-                />
+                <Text style={{ fontSize: 22 }}>
+                  <Icon icon="material-symbols:edit-outline" ssr="true" />
+                </Text>
               </TouchableOpacity>
 
-              {/* DELETE */}
+              {/* Delete Icon */}
               <TouchableOpacity onPress={() => deleteItem(index)}>
-                <MaterialCommunityIcons
-                  name="trash-can"
-                  size={24}
-                  color="#d9534f"
-                />
+                <Text style={{ fontSize: 22 }}>
+                  <Icon icon="material-symbols:delete-outline" ssr="true" />
+                </Text>
               </TouchableOpacity>
             </View>
           </View>
         )}
       />
+
+      {/* Notification */}
+      {notification && (
+        <View
+          style={[
+            styles.notification,
+            notificationType === "success" ? styles.success : styles.error,
+          ]}
+        >
+          <Text style={styles.notificationText}>{notification} !</Text>
+        </View>
+      )}
     </View>
   );
 }
 
-// ------------------- STYLES -------------------
 const styles = StyleSheet.create({
   container: {
     flex: 1,
     padding: 20,
-    backgroundColor: colors.background,
+    backgroundColor: "#EAF2FF",
   },
 
   title: {
     fontSize: 32,
     fontWeight: "bold",
-    color: colors.primary,
+    color: "#3A7AFE",
     textAlign: "center",
     marginBottom: 20,
   },
@@ -195,14 +215,14 @@ const styles = StyleSheet.create({
   },
 
   button: {
-    backgroundColor: colors.primary,
+    backgroundColor: "#3A7AFE",
     padding: 12,
     borderRadius: 8,
     width: "30%",
   },
 
   buttonText: {
-    color: colors.white,
+    color: "#FFFFFF",
     textAlign: "center",
     fontWeight: "bold",
   },
@@ -215,23 +235,23 @@ const styles = StyleSheet.create({
   input: {
     flex: 1,
     borderWidth: 1,
-    borderColor: colors.secondary,
-    backgroundColor: colors.white,
+    borderColor: "#3A7AFE",
+    backgroundColor: "#FFFFFF",
     padding: 10,
     borderRadius: 8,
-    color: colors.text,
+    color: "#0A1A33",
   },
 
   addButton: {
     marginLeft: 10,
-    backgroundColor: colors.secondary,
+    backgroundColor: "#3A7AFE",
     padding: 12,
     borderRadius: 8,
     justifyContent: "center",
   },
 
   addText: {
-    color: colors.white,
+    color: "#FFFFFF",
     fontWeight: "bold",
   },
 
@@ -239,19 +259,37 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     padding: 15,
-    backgroundColor: colors.card,
+    backgroundColor: "#DCE8FF",
     borderRadius: 10,
     marginBottom: 12,
   },
 
   todoText: {
     fontSize: 16,
-    color: colors.text,
+    color: "#0A1A33",
   },
 
   iconRow: {
     flexDirection: "row",
     width: 70,
     justifyContent: "space-between",
+  },
+
+  /*Notification styles*/
+  notification: {
+    padding: 12,
+    borderRadius: 8,
+    marginBottom: 15,
+  },
+  success: {
+    backgroundColor: "#4CAF50",
+  },
+  error: {
+    backgroundColor: "#F44336",
+  },
+  notificationText: {
+    color: "#fff",
+    fontWeight: "bold",
+    textAlign: "center",
   },
 });
